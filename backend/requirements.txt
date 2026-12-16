@@ -25,6 +25,8 @@ email-validator==2.3.0
 # actually pickled with - see ml/requirements.txt for the same lesson
 # learned the hard way there. Also has a real Windows/Python 3.13 wheel,
 # unlike 1.5.0 which needs a C compiler to build from source.
+# The serialized ensemble and encoder bundle reference NumPy 2 modules.
+numpy==2.2.6
 scikit-learn==1.9.0
 xgboost==3.2.0
 lightgbm==4.5.0
