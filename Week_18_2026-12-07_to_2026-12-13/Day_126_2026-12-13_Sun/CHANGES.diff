@@ -1,0 +1,89 @@
+--- a/backend/app/api/v1/endpoints/analyze.py
++++ b/backend/app/api/v1/endpoints/analyze.py
+@@ -2,12 +2,19 @@
+ Sprint 3, Task 4 (Unified /analyze endpoint — due 20-11-2026):
+ exposes the orchestration service (Task 3) behind one REST endpoint, taking
+ a validated request (Task 2) and returning one consistent verdict.
++
++Rate limiting (real gap found, not part of any sprint task):
++without this, we exhausted VirusTotal's real quota on ourselves during
++stress testing - a client could do the same to deny service to everyone
++else. See core/rate_limit.py for why it's Redis-backed.
+ """
+ 
+ from functools import lru_cache
+ 
+-from fastapi import APIRouter, Depends
++from fastapi import APIRouter, Depends, Request
+ 
++from app.core.config import get_settings
++from app.core.rate_limit import limiter
+ from app.schemas.analysis import URLAnalysisResponse
+ from app.schemas.url import URLAnalysisRequest
+ from app.services.orchestrator import AnalysisOrchestrator, get_default_orchestrator
+@@ -25,7 +32,9 @@
+ 
+ 
+ @router.post("/analyze", response_model=URLAnalysisResponse)
++@limiter.limit(lambda: get_settings().ANALYZE_RATE_LIMIT)
+ async def analyze_url(
++    request: Request,
+     body: URLAnalysisRequest,
+     orchestrator: AnalysisOrchestrator = Depends(get_orchestrator),
+ ) -> URLAnalysisResponse:
+--- a/backend/tests/test_analyze_endpoint.py
++++ b/backend/tests/test_analyze_endpoint.py
+@@ -2,6 +2,7 @@
+ from fastapi.testclient import TestClient
+ 
+ from app.api.v1.endpoints.analyze import get_orchestrator
++from app.core.rate_limit import limiter
+ from app.main import app
+ from app.services.orchestrator import (
+     AnalysisOrchestrator,
+@@ -30,6 +31,20 @@
+     )
+     yield
+     app.dependency_overrides.pop(get_orchestrator, None)
++
++
++@pytest.fixture(autouse=True)
++def _reset_rate_limiter():
++    """
++    All requests in this file share one TestClient, which slowapi sees as
++    one client (same key). Without resetting between tests, a test that
++    deliberately exceeds the limit would leave every test that runs after
++    it incorrectly getting 429 too - a real cross-test pollution risk, not
++    a hypothetical one.
++    """
++    limiter.reset()
++    yield
++    limiter.reset()
+ 
+ 
+ def test_analyze_valid_url_returns_verdict() -> None:
+@@ -91,3 +106,24 @@
+         assert body["evidence"] == {"stub": True}
+     finally:
+         app.dependency_overrides.clear()
++
++
++def test_rate_limit_blocks_excess_requests_with_structured_error() -> None:
++    """
++    Real gap found, not part of any sprint task: /analyze had
++    no rate limiting at all - we exhausted VirusTotal's real quota on
++    ourselves during stress testing. This proves the fix: requests past
++    the configured limit get a real 429 in our own error format, not a
++    generic one.
++    """
++    from app.core.config import get_settings
++
++    limit = int(get_settings().ANALYZE_RATE_LIMIT.split("/")[0])
++
++    for _ in range(limit):
++        response = client.post("/api/v1/analyze", json={"url": "https://example.com"})
++        assert response.status_code == 200
++
++    blocked = client.post("/api/v1/analyze", json={"url": "https://example.com"})
++    assert blocked.status_code == 429
++    assert blocked.json()["error"]["code"] == "rate_limit_exceeded"

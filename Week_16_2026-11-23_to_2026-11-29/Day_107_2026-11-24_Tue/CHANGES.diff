@@ -1,0 +1,14 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -52,6 +52,11 @@
+             logger.warning("threat-intel request error (attempt %d/%d): %s", attempt, MAX_RETRIES, exc)
+             response = None
+         else:
++            if response.status_code == 429:
++                retry_after = float(response.headers.get("Retry-After", backoff_seconds * attempt))
++                logger.warning("threat-intel rate-limited, backing off %.1fs", retry_after)
++                await asyncio.sleep(retry_after)
++                continue
+             if response.status_code < 500:
+                 return response
+             logger.warning("threat-intel server error %d (attempt %d/%d)", response.status_code, attempt, MAX_RETRIES)

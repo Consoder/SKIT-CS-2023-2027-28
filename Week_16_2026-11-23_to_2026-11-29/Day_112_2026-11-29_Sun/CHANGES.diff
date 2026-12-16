@@ -1,0 +1,28 @@
+--- /dev/null
++++ b/backend/tests/test_threat_intel.py
+@@ -0,0 +1,25 @@
++import httpx
++import pytest
++
++from app.services.threat_intel import VirusTotalAbuseIPDBClient
++
++
++async def _fake_resolver(host: str) -> str:
++    """Test-only resolver - real DNS has no place in a unit test."""
++    return "93.184.216.34"
++
++
++@pytest.mark.asyncio
++async def test_no_api_keys_skips_calls_entirely() -> None:
++    def handler(request: httpx.Request) -> httpx.Response:
++        raise AssertionError("should never make a network call without an API key")
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key=None,
++        abuseipdb_api_key=None,
++        transport=httpx.MockTransport(handler),
++    )
++    result = await client.check("https://example.com")
++
++    assert result["virustotal"]["available"] is False
++    assert result["abuseipdb"]["available"] is False

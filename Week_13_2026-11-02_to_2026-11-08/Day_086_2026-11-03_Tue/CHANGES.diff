@@ -1,0 +1,39 @@
+--- a/backend/app/services/orchestrator.py
++++ b/backend/app/services/orchestrator.py
+@@ -6,6 +6,7 @@
+ model (Sprint 4) without changing the orchestrator or its call sites.
+ """
+ 
++import asyncio
+ import ipaddress
+ from typing import Protocol
+ from urllib.parse import urlparse
+@@ -123,15 +124,26 @@
+ 
+     async def _compute(self, request: URLAnalysisRequest) -> URLAnalysisResponse:
+         features = self._feature_extractor.extract(request.url)
++
+         threat_intel = await self._threat_intel_client.check(request.url)
+-        verdict, risk_score = self._classifier.classify(features, threat_intel)
+ 
+-        return URLAnalysisResponse(
++        # classify() is synchronous and, once the real trained model lands
++        # (Sprint 4), CPU-bound. Calling it directly inside this async method
++        # would block the whole event loop for its duration, serializing
++        # every other in-flight request behind it on this worker. Offloading
++        # it to a thread keeps the event loop free for other requests' I/O.
++        verdict, risk_score = await asyncio.to_thread(
++            self._classifier.classify, features, threat_intel
++        )
++
++        response = URLAnalysisResponse(
+             url=request.url,
+             verdict=verdict,
+             risk_score=risk_score,
+             evidence={"features": features, "threat_intel": threat_intel},
+         )
++
++        return response
+ 
+ 
+ def get_default_orchestrator() -> AnalysisOrchestrator:

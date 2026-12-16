@@ -1,0 +1,25 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -73,6 +73,11 @@
+     query = parsed.query or ""
+     fragment = parsed.fragment or ""
+ 
++    is_ipv4 = _is_ipv4(domain)
++
++    num_query_params = len(query.split("&")) if query else 0
++    num_subdomains = max(0, domain.count(".") - (1 if not is_ipv4 else 0))
++
+     return {
+         # 23 features the model was trained on:
+         "url_length": len(url),
+@@ -80,4 +85,10 @@
+         "path_length": len(path),
+         "query_length": len(query),
+         "fragment_length": len(fragment),
++        "num_dots": url.count("."),
++        "num_hyphens": url.count("-"),
++        "num_underscores": url.count("_"),
++        "num_slashes": url.count("/"),
++        "num_query_params": num_query_params,
++        "num_subdomains": num_subdomains,
+     }

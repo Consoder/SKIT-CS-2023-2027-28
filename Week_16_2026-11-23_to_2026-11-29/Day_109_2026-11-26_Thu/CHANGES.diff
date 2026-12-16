@@ -1,0 +1,41 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -8,6 +8,7 @@
+ """
+ 
+ import asyncio
++import base64
+ import logging
+ import re
+ import socket
+@@ -16,6 +17,8 @@
+ import httpx
+ 
+ logger = logging.getLogger(__name__)
++
++VIRUSTOTAL_BASE_URL = "https://www.virustotal.com/api/v3"
+ 
+ MAX_RETRIES = 3
+ BASE_BACKOFF_SECONDS = 1.0
+@@ -86,6 +89,21 @@
+         self._backoff_seconds = backoff_seconds
+         self._resolver = resolver  # test-only hook; avoids real DNS lookups in tests
+ 
++    async def _check_virustotal(self, client: httpx.AsyncClient, url: str) -> dict | None:
++        if not self._vt_key:
++            return None
++        url_id = base64.urlsafe_b64encode(url.encode()).decode().strip("=")
++        response = await _request_with_retries(
++            client,
++            "GET",
++            f"{VIRUSTOTAL_BASE_URL}/urls/{url_id}",
++            backoff_seconds=self._backoff_seconds,
++            headers={"x-apikey": self._vt_key},
++        )
++        if response is None or response.status_code != 200:
++            return None
++        return response.json()
++
+     def _normalize(self, vt_result: dict | None, abuse_result: dict | None) -> dict:
+         vt_stats = {}
+         if vt_result:

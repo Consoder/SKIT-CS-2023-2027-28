@@ -1,0 +1,13 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -129,3 +129,10 @@
+         "has_userinfo": parsed.username is not None,
+         "is_punycode": any(label.startswith("xn--") for label in domain.split(".")),
+     }
++
++
++class MLFeatureExtractor:
++    """Implements the FeatureExtractor protocol (see orchestrator.py)."""
++
++    def extract(self, url: str) -> dict:
++        return extract_ml_features(url) or {}

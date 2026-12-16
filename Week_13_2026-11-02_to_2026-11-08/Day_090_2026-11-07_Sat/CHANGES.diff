@@ -1,0 +1,22 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -10,6 +10,7 @@
+ """
+ 
+ import re
++from collections import Counter
+ 
+ _SUSPICIOUS_CHARS_RE = re.compile(r"[<>\"'%;()&+]")
+ 
+@@ -22,3 +23,11 @@
+     "com.au", "net.au", "org.au", "gov.au", "edu.au",
+     "co.jp", "co.nz", "co.za", "com.br", "com.cn", "com.mx",
+ }
++
++
++def _entropy(value: str) -> float:
++    if not value:
++        return 0.0
++    counter = Counter(value)
++    total = len(value)
++    return -sum((count / total) * (count / total) ** 0.5 for count in counter.values())

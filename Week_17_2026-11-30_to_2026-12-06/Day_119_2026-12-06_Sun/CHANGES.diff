@@ -1,0 +1,25 @@
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -149,3 +149,22 @@
+     assert result["virustotal"]["available"] is False  # correctly timed out
+     assert result["abuseipdb"]["available"] is True  # NOT discarded by VT's slowness
+     assert result["abuseipdb"]["abuse_confidence_score"] == 77
++
++
++@pytest.mark.asyncio
++async def test_persistent_failure_degrades_gracefully_without_raising() -> None:
++    def handler(request: httpx.Request) -> httpx.Response:
++        return httpx.Response(500)
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        backoff_seconds=0.01,  # keep this test fast; production default is much more conservative
++        resolver=_fake_resolver,
++    )
++    # must not raise, even though every single call fails
++    result = await client.check("https://example.com")
++
++    assert result["virustotal"]["available"] is False
++    assert result["abuseipdb"]["available"] is False

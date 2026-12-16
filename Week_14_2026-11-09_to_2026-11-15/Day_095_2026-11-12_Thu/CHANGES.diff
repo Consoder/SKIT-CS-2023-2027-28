@@ -1,0 +1,9 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -91,4 +91,6 @@
+         "num_slashes": url.count("/"),
+         "num_query_params": num_query_params,
+         "num_subdomains": num_subdomains,
++        "domain_entropy": _entropy(domain),
++        "url_entropy": _entropy(url),
+     }

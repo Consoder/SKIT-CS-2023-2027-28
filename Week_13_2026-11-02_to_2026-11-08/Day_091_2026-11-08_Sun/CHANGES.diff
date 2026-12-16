@@ -1,0 +1,21 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -9,6 +9,7 @@
+ verified live against ml/'s own test suite's expected values.
+ """
+ 
++import ipaddress
+ import re
+ from collections import Counter
+ 
+@@ -31,3 +32,10 @@
+     counter = Counter(value)
+     total = len(value)
+     return -sum((count / total) * (count / total) ** 0.5 for count in counter.values())
++
++
++def _is_ipv4(domain: str) -> bool:
++    try:
++        return isinstance(ipaddress.ip_address(domain), ipaddress.IPv4Address)
++    except ValueError:
++        return False

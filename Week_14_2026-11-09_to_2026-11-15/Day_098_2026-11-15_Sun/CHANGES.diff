@@ -1,0 +1,11 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -124,4 +124,8 @@
+         "is_ipv6": is_ipv6,
+         "has_numeric_domain": has_numeric_domain,
+         "subdomain_count": subdomain_count,
++        # Derived signals for verdict sub-categorization only (not part of
++        # the trained model's feature set):
++        "has_userinfo": parsed.username is not None,
++        "is_punycode": any(label.startswith("xn--") for label in domain.split(".")),
+     }

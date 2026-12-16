@@ -1,0 +1,46 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -65,3 +65,43 @@
+             await asyncio.sleep(backoff_seconds * attempt)
+ 
+     return None
++
++
++class VirusTotalAbuseIPDBClient:
++    """Real threat-intel client. Never raises - unreachable/unconfigured providers just report unavailable."""
++
++    def __init__(
++        self,
++        virustotal_api_key: str | None,
++        abuseipdb_api_key: str | None,
++        timeout: float = 10.0,
++        transport: httpx.BaseTransport | None = None,
++        backoff_seconds: float = BASE_BACKOFF_SECONDS,
++        resolver: Resolver = resolve_host_to_ip,
++    ) -> None:
++        self._vt_key = virustotal_api_key
++        self._abuse_key = abuseipdb_api_key
++        self._timeout = timeout
++        self._transport = transport  # test-only hook; None uses real network in production
++        self._backoff_seconds = backoff_seconds
++        self._resolver = resolver  # test-only hook; avoids real DNS lookups in tests
++
++    def _normalize(self, vt_result: dict | None, abuse_result: dict | None) -> dict:
++        vt_stats = {}
++        if vt_result:
++            vt_stats = vt_result.get("data", {}).get("attributes", {}).get("last_analysis_stats", {})
++
++        abuse_data = abuse_result.get("data", {}) if abuse_result else {}
++
++        return {
++            "source": "virustotal+abuseipdb",
++            "virustotal": {
++                "available": vt_result is not None,
++                "malicious_votes": vt_stats.get("malicious", 0),
++                "suspicious_votes": vt_stats.get("suspicious", 0),
++            },
++            "abuseipdb": {
++                "available": abuse_result is not None,
++                "abuse_confidence_score": abuse_data.get("abuseConfidenceScore", 0),
++            },
++        }

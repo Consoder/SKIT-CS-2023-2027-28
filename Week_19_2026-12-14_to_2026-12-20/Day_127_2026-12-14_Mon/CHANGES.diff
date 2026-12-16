@@ -1,0 +1,49 @@
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -19,6 +19,7 @@
+     config.py          # pydantic-settings based Settings (.env driven)
+     errors.py          # structured error responses (AppError, validation, unhandled)
+     logging.py         # stdout logging config
++    rate_limit.py
+   schemas/
+     analysis.py        # URLAnalysisResponse — verdict, risk score, evidence
+     url.py             # URLAnalysisRequest — validates/normalizes submitted URLs
+@@ -88,6 +89,38 @@
+ pytest -q
+ ```
+ 
++## Security notes (audited)
++
++**Adversarial attack battery (`scripts/security_battery.py`):**
++ran real SQL/NoSQL/command injection payloads, path traversal, CRLF header
++injection, null bytes, SSRF-style URLs (localhost, cloud metadata IP,
++internal hostnames), oversized/malformed JSON, and Unicode tricks against
++the live endpoint. Found and fixed two serious bugs, not just theoretical
++ones:
++
++1. **A 100k-character URL and a 5MB JSON payload both crashed the server
++   with a raw Python traceback returned to the client** — completely
++   bypassing the "never leak internals" error handling built earlier. Root
++   cause: `httpx.InvalidURL` (raised when base64-encoding an oversized URL
++   for the VirusTotal request) is **not** a subclass of `httpx.RequestError`,
++   so the retry logic's exception handler never caught it, and it
++   propagated uncaught up the whole stack.
++2. **The real reason it leaked a traceback instead of our own safe generic
++   500: `DEBUG` defaulted to `True`.** That's a serious anti-pattern on its
++   own, independent of the specific crash — a debug-mode default means
++   *any* future unhandled exception, not just this one, would leak internals
++   by default. Fixed to default `False`; opt into debug mode explicitly.
++
++Fixed with three layers, not just one: (a) `DEBUG` now defaults to `False`,
++(b) `httpx.InvalidURL` is now caught explicitly as a non-retryable failure,
++(c) a `2048`-character max length on the `url` field rejects the input
++before it ever reaches the point of crashing. Re-ran the full attack
++battery afterward: **zero 500s, zero crashes, zero connection resets across
++all 19 cases** — confirmed via server logs showing no exceptions at all,
++not just checking HTTP status codes. SQL/command injection payloads and
++SSRF-style URLs were already safe (no vulnerable sink exists for them
++currently) and remain so.
++
+ ## Roadmap (per project sprint plan)
+ 
+ - [x] Sprint 3.1 — FastAPI skeleton, config, CORS, base routing

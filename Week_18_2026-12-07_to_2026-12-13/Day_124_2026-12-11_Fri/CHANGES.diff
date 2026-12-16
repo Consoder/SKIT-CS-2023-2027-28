@@ -1,0 +1,69 @@
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -1,6 +1,9 @@
+ PROJECT_NAME="URL Threat Detection API"
+ ENVIRONMENT=development
+-DEBUG=true
++# Security bug found: DEBUG=true leaks raw Python tracebacks to
++# clients on any unhandled exception, bypassing structured error handling.
++# Set true only for local debugging, never in a shared/deployed environment.
++DEBUG=false
+ API_V1_PREFIX=/api/v1
+ LOG_LEVEL=INFO
+ BACKEND_CORS_ORIGINS=http://localhost:5173
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -27,12 +27,14 @@
+     dns_enrichment.py
+     ml_features.py
+     orchestrator.py    # AnalysisOrchestrator — coordinates features + threat intel + classifier + cache
++    threat_intel.py    # real VirusTotal + AbuseIPDB client — retries, rate-limit backoff, degrades safely
+ tests/
+   test_analysis_schema.py
+   test_analyze_endpoint.py
+   test_error_handling.py
+   test_health.py
+   test_orchestrator.py
++  test_threat_intel.py
+   test_url_schema.py
+   test_url_schema_control_chars.py
+   test_url_schema_port.py
+@@ -42,14 +44,17 @@
+ 
+ `app/schemas/url.py` rejects malformed/dangerous URLs at the boundary
+ instead of silently mangling them: disallowed schemes (`javascript:`,
+-`data:`) are rejected rather than accidentally accepted, and hostnames (including IPv4/IPv6 literals and
++`data:`) are rejected rather than accidentally accepted, oversized URLs are
++capped at 2048 characters, and hostnames (including IPv4/IPv6 literals and
+ a trailing DNS root dot) are validated properly instead of via a naive
+ substring check.
+ 
+ `app/core/errors.py` guarantees every error response — validation
+ failures, domain errors, and truly unexpected exceptions alike — comes
+ back in one consistent JSON shape and never leaks a raw stack trace to the
+-client.
++client. `DEBUG` now defaults to `False` for the same reason: a debug-mode
++default previously bypassed this handling entirely on any unhandled
++exception (found via edge-case testing, fixed here).
+ 
+ Two more real gaps found and fixed, still within `url.py`'s
+ own validation scope:
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -14,7 +14,15 @@
+ 
+     PROJECT_NAME: str = "URL Threat Detection API"
+     ENVIRONMENT: str = "development"  # development | staging | production
+-    DEBUG: bool = True
++    # Real security bug found via adversarial testing: DEBUG=True
++    # as the DEFAULT meant that any unhandled exception (e.g. an
++    # httpx.InvalidURL from a malicious extremely-long URL) got rendered as
++    # a raw Python traceback straight to the client, completely bypassing
++    # our own custom error handlers in errors.py. A "never leak internals"
++    # guarantee is worthless if the framework's own debug mode overrides
++    # it by default. Defaults to False now - opt into it explicitly per
++    # environment, never ship it as the fallback.
++    DEBUG: bool = False
+     API_V1_PREFIX: str = "/api/v1"
+     LOG_LEVEL: str = "INFO"
+ 

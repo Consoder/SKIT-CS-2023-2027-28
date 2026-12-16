@@ -1,0 +1,36 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -19,6 +19,7 @@
+ logger = logging.getLogger(__name__)
+ 
+ VIRUSTOTAL_BASE_URL = "https://www.virustotal.com/api/v3"
++ABUSEIPDB_BASE_URL = "https://api.abuseipdb.com/api/v2"
+ 
+ MAX_RETRIES = 3
+ BASE_BACKOFF_SECONDS = 1.0
+@@ -104,6 +105,25 @@
+             return None
+         return response.json()
+ 
++    async def _check_abuseipdb(self, client: httpx.AsyncClient, url: str) -> dict | None:
++        if not self._abuse_key:
++            return None
++        host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
++        ip_address = await self._resolver(host)
++        if ip_address is None:
++            return None
++        response = await _request_with_retries(
++            client,
++            "GET",
++            f"{ABUSEIPDB_BASE_URL}/check",
++            backoff_seconds=self._backoff_seconds,
++            headers={"Key": self._abuse_key, "Accept": "application/json"},
++            params={"ipAddress": ip_address, "maxAgeInDays": 90},
++        )
++        if response is None or response.status_code != 200:
++            return None
++        return response.json()
++
+     def _normalize(self, vt_result: dict | None, abuse_result: dict | None) -> dict:
+         vt_stats = {}
+         if vt_result:

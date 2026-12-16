@@ -1,0 +1,30 @@
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -23,3 +23,27 @@
+ 
+     assert result["virustotal"]["available"] is False
+     assert result["abuseipdb"]["available"] is False
++
++
++@pytest.mark.asyncio
++async def test_successful_responses_are_normalized() -> None:
++    def handler(request: httpx.Request) -> httpx.Response:
++        if "virustotal.com" in str(request.url):
++            return httpx.Response(
++                200,
++                json={"data": {"attributes": {"last_analysis_stats": {"malicious": 3, "suspicious": 1}}}},
++            )
++        return httpx.Response(200, json={"data": {"abuseConfidenceScore": 42}})
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=_fake_resolver,
++    )
++    result = await client.check("https://suspicious-site.example/path")
++
++    assert result["virustotal"]["available"] is True
++    assert result["virustotal"]["malicious_votes"] == 3
++    assert result["abuseipdb"]["available"] is True
++    assert result["abuseipdb"]["abuse_confidence_score"] == 42

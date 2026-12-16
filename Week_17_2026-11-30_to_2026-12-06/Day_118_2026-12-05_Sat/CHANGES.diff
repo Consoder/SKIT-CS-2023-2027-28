@@ -1,0 +1,170 @@
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -26,6 +26,14 @@
+     VIRUSTOTAL_API_KEY: str | None = None
+     ABUSEIPDB_API_KEY: str | None = None
+ 
++    # Perf fix from stress testing: a slow/rate-limited external
++    # API used to block the whole /analyze response for as long as it took
++    # to retry and back off (observed: multi-second tail latency). Past
++    # this timeout, threat-intel is treated as unavailable and the request
++    # proceeds with an ML-only verdict instead of waiting - a deliberate
++    # speed-over-completeness tradeoff.
++    THREAT_INTEL_TIMEOUT_SECONDS: float = 2.0
++
+     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+     @classmethod
+     def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
+--- a/backend/app/services/orchestrator.py
++++ b/backend/app/services/orchestrator.py
+@@ -4,6 +4,17 @@
+ one flow behind a single call. Built against small Protocols so the
+ placeholder implementations below can be swapped for the real trained
+ model (Sprint 4) without changing the orchestrator or its call sites.
++
++Sprint 6, Task 1 (VirusTotal & AbuseIPDB integration — due 15-12-2026):
++threat-intel is now a real, awaited external call (see threat_intel.py),
++so analyze() is async - a slow/rate-limited provider no longer has any way
++to block other requests on the same worker.
++
++Threat-intel timeout (perf fix, stress testing): a slow or
++retry-backing-off external API used to hold up the entire response for as
++long as it took to answer. Past THREAT_INTEL_TIMEOUT_SECONDS, the request
++proceeds with threat-intel marked unavailable/timed-out instead of waiting
++- a deliberate speed-over-completeness tradeoff.
+ """
+ 
+ import asyncio
+@@ -11,8 +22,10 @@
+ from typing import Protocol
+ from urllib.parse import urlparse
+ 
++from app.core.config import get_settings
+ from app.schemas.analysis import URLAnalysisResponse, Verdict
+ from app.schemas.url import URLAnalysisRequest
++from app.services.threat_intel import VirusTotalAbuseIPDBClient
+ 
+ 
+ def _is_ip_address(host: str) -> bool:
+@@ -111,10 +124,12 @@
+         feature_extractor: FeatureExtractor,
+         threat_intel_client: ThreatIntelClient,
+         classifier: Classifier,
++        threat_intel_timeout_seconds: float = 2.0,
+     ) -> None:
+         self._feature_extractor = feature_extractor
+         self._threat_intel_client = threat_intel_client
+         self._classifier = classifier
++        self._threat_intel_timeout_seconds = threat_intel_timeout_seconds
+ 
+     async def analyze(self, request: URLAnalysisRequest) -> URLAnalysisResponse:
+         # Public entry point kept separate from the actual pipeline in
+@@ -125,7 +140,13 @@
+     async def _compute(self, request: URLAnalysisRequest) -> URLAnalysisResponse:
+         features = self._feature_extractor.extract(request.url)
+ 
+-        threat_intel = await self._threat_intel_client.check(request.url)
++        try:
++            threat_intel = await asyncio.wait_for(
++                self._threat_intel_client.check(request.url),
++                timeout=self._threat_intel_timeout_seconds,
++            )
++        except asyncio.TimeoutError:
++            threat_intel = {"source": "none", "reputation": "unknown", "timed_out": True}
+ 
+         # classify() is synchronous and, once the real trained model lands
+         # (Sprint 4), CPU-bound. Calling it directly inside this async method
+@@ -147,8 +168,23 @@
+ 
+ 
+ def get_default_orchestrator() -> AnalysisOrchestrator:
++    settings = get_settings()
++
++    real_threat_intel = VirusTotalAbuseIPDBClient(
++        virustotal_api_key=settings.VIRUSTOTAL_API_KEY,
++        abuseipdb_api_key=settings.ABUSEIPDB_API_KEY,
++        # Per-provider timeout - see threat_intel.py docstring. This is
++        # the one that actually matters now; a slow VirusTotal can no
++        # longer discard a fast AbuseIPDB result.
++        provider_timeout_seconds=settings.THREAT_INTEL_TIMEOUT_SECONDS,
++    )
++
+     return AnalysisOrchestrator(
+         feature_extractor=PlaceholderFeatureExtractor(),
+-        threat_intel_client=PlaceholderThreatIntelClient(),
++        threat_intel_client=real_threat_intel,
+         classifier=PlaceholderClassifier(),
++        # Generous outer safety net (+1s buffer) so it never races the real
++        # client's own per-provider timeout above - it only matters now for
++        # a generic/placeholder ThreatIntelClient that might hang.
++        threat_intel_timeout_seconds=settings.THREAT_INTEL_TIMEOUT_SECONDS + 1.0,
+     )
+--- a/backend/tests/test_analyze_endpoint.py
++++ b/backend/tests/test_analyze_endpoint.py
+@@ -16,8 +16,12 @@
+ @pytest.fixture(autouse=True)
+ def _use_placeholder_orchestrator():
+     """
+-    Endpoint tests should stay fast and hermetic regardless of whatever the
+-    app wires in by default - pin /analyze to the placeholder pipeline.
++    Without this, these tests hit the real /analyze endpoint's real,
++    settings-driven orchestrator - meaning they'd start making real
++    VirusTotal/AbuseIPDB network calls the moment real API keys land in a
++    developer's local .env (confirmed: this made the suite go from ~4s to
++    ~11s once real keys were added). Endpoint tests should stay
++    fast and hermetic regardless of local environment state.
+     """
+     app.dependency_overrides[get_orchestrator] = lambda: AnalysisOrchestrator(
+         feature_extractor=PlaceholderFeatureExtractor(),
+--- a/backend/tests/test_orchestrator.py
++++ b/backend/tests/test_orchestrator.py
+@@ -13,9 +13,12 @@
+ 
+ def _build_placeholder_orchestrator() -> AnalysisOrchestrator:
+     """
+-    Deliberately NOT get_default_orchestrator() - these tests are about
+-    orchestration logic, so they pin the pipeline to the placeholder pieces
+-    explicitly instead of whatever the app wires in by default.
++    Deliberately NOT get_default_orchestrator() - that wires in the real
++    VirusTotal/AbuseIPDB client, which would make these tests hit the real
++    internet (and depend on whichever API keys happen to be in a
++    developer's local .env) the moment real keys are configured. These
++    tests are about orchestration logic, not the real API integration -
++    that has its own dedicated, hermetic tests in test_threat_intel.py.
+     """
+     return AnalysisOrchestrator(
+         feature_extractor=PlaceholderFeatureExtractor(),
+@@ -171,3 +174,33 @@
+     verdict, score = classifier.classify({"url_length": 200}, {})
+     assert verdict == "suspicious"
+     assert score > 0
++
++
++@pytest.mark.asyncio
++async def test_slow_threat_intel_times_out_instead_of_blocking() -> None:
++    """
++    Perf fix from stress-testing: a slow external API used to
++    hold up the whole response. This proves analyze() returns quickly
++    (well under the real API's delay) with a degraded-but-honest result
++    once THREAT_INTEL_TIMEOUT_SECONDS elapses.
++    """
++
++    class SlowThreatIntelClient:
++        async def check(self, url: str) -> dict:
++            await asyncio.sleep(5.0)  # much slower than the timeout below
++            return {"source": "none", "reputation": "unknown"}
++
++    orchestrator = AnalysisOrchestrator(
++        feature_extractor=PlaceholderFeatureExtractor(),
++        threat_intel_client=SlowThreatIntelClient(),
++        classifier=PlaceholderClassifier(),
++        threat_intel_timeout_seconds=0.1,
++    )
++
++    start = asyncio.get_event_loop().time()
++    response = await orchestrator.analyze(URLAnalysisRequest(url="https://example.com"))
++    elapsed = asyncio.get_event_loop().time() - start
++
++    assert elapsed < 1.0, f"should have timed out around 0.1s, took {elapsed:.2f}s"
++    assert response.evidence["threat_intel"]["timed_out"] is True
++    assert response.verdict == "benign"  # classifier still runs on features alone

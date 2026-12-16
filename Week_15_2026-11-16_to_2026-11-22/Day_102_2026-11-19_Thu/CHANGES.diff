@@ -1,0 +1,24 @@
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -13,6 +13,7 @@
+     v1/
+       api.py           # aggregates versioned routers
+       endpoints/
++        analyze.py     # POST /api/v1/analyze — unified verdict endpoint
+         health.py      # GET /api/v1/health
+   core/
+     config.py          # pydantic-settings based Settings (.env driven)
+@@ -22,10 +23,13 @@
+     analysis.py        # URLAnalysisResponse — verdict, risk score, evidence
+     url.py             # URLAnalysisRequest — validates/normalizes submitted URLs
+   services/
++    composite_threat_intel.py
+     dns_enrichment.py
++    ml_features.py
+     orchestrator.py    # AnalysisOrchestrator — coordinates features + threat intel + classifier + cache
+ tests/
+   test_analysis_schema.py
++  test_analyze_endpoint.py
+   test_error_handling.py
+   test_health.py
+   test_orchestrator.py

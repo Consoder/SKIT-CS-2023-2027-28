@@ -1,0 +1,31 @@
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -47,3 +47,28 @@
+     assert result["virustotal"]["malicious_votes"] == 3
+     assert result["abuseipdb"]["available"] is True
+     assert result["abuseipdb"]["abuse_confidence_score"] == 42
++
++
++@pytest.mark.asyncio
++async def test_rate_limit_then_success_retries_correctly() -> None:
++    call_count = {"n": 0}
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if "virustotal.com" not in str(request.url):
++            return httpx.Response(200, json={"data": {"abuseConfidenceScore": 0}})
++
++        call_count["n"] += 1
++        if call_count["n"] == 1:
++            return httpx.Response(429, headers={"Retry-After": "0"})
++        return httpx.Response(200, json={"data": {"attributes": {"last_analysis_stats": {"malicious": 0}}}})
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=_fake_resolver,
++    )
++    result = await client.check("https://example.com")
++
++    assert call_count["n"] == 2  # first 429, then succeeded on retry
++    assert result["virustotal"]["available"] is True

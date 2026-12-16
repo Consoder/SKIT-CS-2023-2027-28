@@ -1,0 +1,56 @@
+--- a/backend/tests/test_orchestrator.py
++++ b/backend/tests/test_orchestrator.py
+@@ -1,3 +1,5 @@
++import asyncio
++
+ import pytest
+ 
+ from app.schemas.url import URLAnalysisRequest
+@@ -115,6 +117,47 @@
+ 
+ 
+ @pytest.mark.asyncio
++async def test_slow_classification_does_not_block_other_requests() -> None:
++    """
++    classify() is synchronous (and CPU-bound once the real model lands), so
++    the orchestrator must run it off the event loop. Proven here with a
++    classifier that does a blocking (non-async) sleep: if it blocked the
++    loop, N concurrent requests would take N * sleep time; offloaded to a
++    thread, they overlap and take roughly one sleep's worth.
++    """
++    import time
++
++    SLEEP_SECONDS = 0.2
++    CONCURRENT_REQUESTS = 5
++
++    class SlowBlockingClassifier:
++        def classify(self, features: dict, threat_intel: dict) -> tuple[str, float]:
++            time.sleep(SLEEP_SECONDS)  # deliberately blocking, not asyncio.sleep
++            return "benign", 1.0
++
++    orchestrator = AnalysisOrchestrator(
++        feature_extractor=PlaceholderFeatureExtractor(),
++        threat_intel_client=PlaceholderThreatIntelClient(),
++        classifier=SlowBlockingClassifier(),
++    )
++
++    start = asyncio.get_event_loop().time()
++    await asyncio.gather(
++        *[
++            orchestrator.analyze(URLAnalysisRequest(url=f"https://example.com/{i}"))
++            for i in range(CONCURRENT_REQUESTS)
++        ]
++    )
++    elapsed = asyncio.get_event_loop().time() - start
++
++    # Serialized (the bug): ~= CONCURRENT_REQUESTS * SLEEP_SECONDS (1.0s).
++    # Offloaded to threads (the fix): ~= SLEEP_SECONDS, plus scheduling
++    # overhead. A generous threshold well below the serialized time proves
++    # the requests actually overlapped rather than queuing.
++    assert elapsed < SLEEP_SECONDS * (CONCURRENT_REQUESTS / 2)
++
++
++@pytest.mark.asyncio
+ async def test_placeholder_pieces_are_independently_usable() -> None:
+     extractor = PlaceholderFeatureExtractor()
+     intel = PlaceholderThreatIntelClient()

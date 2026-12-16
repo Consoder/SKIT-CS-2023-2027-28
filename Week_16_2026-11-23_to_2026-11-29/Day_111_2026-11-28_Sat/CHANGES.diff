@@ -1,0 +1,17 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -90,6 +90,14 @@
+         self._backoff_seconds = backoff_seconds
+         self._resolver = resolver  # test-only hook; avoids real DNS lookups in tests
+ 
++    async def check(self, url: str) -> dict:
++        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
++            vt_result, abuse_result = await asyncio.gather(
++                self._check_virustotal(client, url),
++                self._check_abuseipdb(client, url),
++            )
++        return self._normalize(vt_result, abuse_result)
++
+     async def _check_virustotal(self, client: httpx.AsyncClient, url: str) -> dict | None:
+         if not self._vt_key:
+             return None

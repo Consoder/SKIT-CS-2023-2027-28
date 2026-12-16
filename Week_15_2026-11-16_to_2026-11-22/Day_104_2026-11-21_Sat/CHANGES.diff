@@ -1,0 +1,26 @@
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -4,3 +4,8 @@
+ API_V1_PREFIX=/api/v1
+ LOG_LEVEL=INFO
+ BACKEND_CORS_ORIGINS=http://localhost:5173
++
++# Sprint 6, Task 1 - optional. Without these, threat-intel checks degrade
++# to "unavailable" per provider instead of failing the request.
++VIRUSTOTAL_API_KEY=
++ABUSEIPDB_API_KEY=
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -20,6 +20,12 @@
+ 
+     BACKEND_CORS_ORIGINS: list[AnyHttpUrl] | list[str] = ["http://localhost:5173"]
+ 
++    # Sprint 6, Task 1 (VirusTotal & AbuseIPDB integration — due 15-12-2026).
++    # Optional on purpose: without keys the client degrades to "unavailable"
++    # per provider instead of failing the whole request.
++    VIRUSTOTAL_API_KEY: str | None = None
++    ABUSEIPDB_API_KEY: str | None = None
++
+     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+     @classmethod
+     def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:

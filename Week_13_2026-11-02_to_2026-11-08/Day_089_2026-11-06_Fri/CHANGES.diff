@@ -1,0 +1,16 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -12,3 +12,13 @@
+ import re
+ 
+ _SUSPICIOUS_CHARS_RE = re.compile(r"[<>\"'%;()&+]")
++
++# Same compound-TLD list as ml/src/features.py - see that file's docstring
++# for why: without it, "mail.google.co.uk" misparses as tld="uk" instead
++# of the real registrable domain "google.co.uk".
++_COMPOUND_TLDS = {
++    "co.uk", "org.uk", "gov.uk", "ac.uk", "net.uk",
++    "co.in", "org.in", "gov.in", "net.in", "firm.in",
++    "com.au", "net.au", "org.au", "gov.au", "edu.au",
++    "co.jp", "co.nz", "co.za", "com.br", "com.cn", "com.mx",
++}

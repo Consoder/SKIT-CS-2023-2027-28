@@ -1,0 +1,32 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -132,7 +132,27 @@
+ 
+ 
+ class MLFeatureExtractor:
+-    """Implements the FeatureExtractor protocol (see orchestrator.py)."""
++    """
++    Implements the FeatureExtractor protocol (see orchestrator.py). By the
++    time analyze() calls this, URLAnalysisRequest has already validated
++    the URL is well-formed, so extract_ml_features returning None here in
++    practice shouldn't happen - the empty-defaults fallback exists so a
++    genuinely unparseable edge case degrades to "no signal" rather than
++    crashing the whole request.
++    """
+ 
+     def extract(self, url: str) -> dict:
+-        return extract_ml_features(url) or {}
++        features = extract_ml_features(url)
++        if features is not None:
++            return features
++        return {
++            "url_length": len(url), "domain_length": 0, "path_length": 0,
++            "query_length": 0, "fragment_length": 0, "num_dots": 0,
++            "num_hyphens": 0, "num_underscores": 0, "num_slashes": 0,
++            "num_query_params": 0, "num_subdomains": 0, "domain_entropy": 0.0,
++            "url_entropy": 0.0, "tld": "", "second_level_domain": "",
++            "has_ip_address": False, "has_http": False, "has_https": False,
++            "has_suspicious_chars": False, "is_ipv4": False, "is_ipv6": False,
++            "has_numeric_domain": False, "subdomain_count": 0,
++            "has_userinfo": False, "is_punycode": False,
++        }

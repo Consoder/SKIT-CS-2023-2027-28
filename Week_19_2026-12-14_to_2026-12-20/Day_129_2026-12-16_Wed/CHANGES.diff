@@ -1,0 +1,36 @@
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -12,3 +12,8 @@
+ # to "unavailable" per provider instead of failing the request.
+ VIRUSTOTAL_API_KEY=
+ ABUSEIPDB_API_KEY=
++
++# Sprint 6, Task 2 - optional. Without this, caching is disabled and every
++# request runs the full pipeline (still works correctly, just not cached).
++REDIS_URL=redis://localhost:6379/0
++CACHE_TTL_SECONDS=3600
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -42,6 +42,12 @@
+     # speed-over-completeness tradeoff.
+     THREAT_INTEL_TIMEOUT_SECONDS: float = 2.0
+ 
++    # Sprint 6, Task 2 (Redis caching layer — due 15-01-2027).
++    # Optional on purpose: without it, caching is disabled and every
++    # request runs the full pipeline - never a startup/request failure.
++    REDIS_URL: str | None = None
++    CACHE_TTL_SECONDS: int = 3600
++
+     # Real gap found, not in any sprint task: /analyze had no
+     # rate limiting - we exhausted VirusTotal's real quota on ourselves
+     # during stress testing. See core/rate_limit.py for the Redis-backed
+--- a/backend/requirements.txt
++++ b/backend/requirements.txt
+@@ -2,6 +2,7 @@
+ uvicorn[standard]==0.32.1
+ pydantic==2.10.3
+ pydantic-settings==2.6.1
++redis==5.2.1
+ slowapi==0.1.10
+ 
+ # testing

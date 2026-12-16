@@ -1,0 +1,90 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -5,6 +5,14 @@
+ consistent structure, retries transient failures, backs off on rate limits
+ instead of hammering the API, and degrades to "unavailable" per provider
+ rather than ever crashing the request when an external API is down.
++
++Per-provider timeout (real bug caught live via Swagger UI):
++the orchestrator's overall timeout used to wrap check() as one unit, so
++when VirusTotal got rate-limited (real 429, confirmed in logs) and
++retried past the timeout, the request lost AbuseIPDB's result too - even
++though AbuseIPDB had already answered successfully. Each provider now
++times out independently, so one slow/rate-limited provider can no longer
++discard the other's real, already-available data.
+ """
+ 
+ import asyncio
+@@ -82,6 +90,7 @@
+         transport: httpx.BaseTransport | None = None,
+         backoff_seconds: float = BASE_BACKOFF_SECONDS,
+         resolver: Resolver = resolve_host_to_ip,
++        provider_timeout_seconds: float = 2.0,
+     ) -> None:
+         self._vt_key = virustotal_api_key
+         self._abuse_key = abuseipdb_api_key
+@@ -89,12 +98,20 @@
+         self._transport = transport  # test-only hook; None uses real network in production
+         self._backoff_seconds = backoff_seconds
+         self._resolver = resolver  # test-only hook; avoids real DNS lookups in tests
++        self._provider_timeout_seconds = provider_timeout_seconds
++
++    async def _with_provider_timeout(self, coro) -> dict | None:
++        try:
++            return await asyncio.wait_for(coro, timeout=self._provider_timeout_seconds)
++        except asyncio.TimeoutError:
++            logger.warning("threat-intel provider timed out after %.1fs", self._provider_timeout_seconds)
++            return None
+ 
+     async def check(self, url: str) -> dict:
+         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+             vt_result, abuse_result = await asyncio.gather(
+-                self._check_virustotal(client, url),
+-                self._check_abuseipdb(client, url),
++                self._with_provider_timeout(self._check_virustotal(client, url)),
++                self._with_provider_timeout(self._check_abuseipdb(client, url)),
+             )
+         return self._normalize(vt_result, abuse_result)
+ 
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -1,3 +1,5 @@
++import asyncio
++
+ import httpx
+ import pytest
+ 
+@@ -117,3 +119,33 @@
+     result = await client.check("https://this-domain-does-not-resolve.invalid")
+ 
+     assert result["abuseipdb"]["available"] is False
++
++
++@pytest.mark.asyncio
++async def test_slow_provider_does_not_discard_the_other_providers_real_data() -> None:
++    """
++    Real bug caught live via Swagger UI: VirusTotal genuinely
++    got rate-limited (real 429) and retried past the old combined timeout,
++    which discarded AbuseIPDB's already-successful result along with it.
++    Each provider now times out independently - this proves a slow
++    VirusTotal can no longer take AbuseIPDB's real data down with it.
++    """
++
++    async def handler(request: httpx.Request) -> httpx.Response:
++        if "virustotal.com" in str(request.url):
++            await asyncio.sleep(0.2)  # slower than the 0.05s timeout below
++            return httpx.Response(200, json={"data": {"attributes": {"last_analysis_stats": {"malicious": 5}}}})
++        return httpx.Response(200, json={"data": {"abuseConfidenceScore": 77}})
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=_fake_resolver,
++        provider_timeout_seconds=0.05,
++    )
++    result = await client.check("https://example.com")
++
++    assert result["virustotal"]["available"] is False  # correctly timed out
++    assert result["abuseipdb"]["available"] is True  # NOT discarded by VT's slowness
++    assert result["abuseipdb"]["abuse_confidence_score"] == 77

@@ -1,0 +1,36 @@
+--- a/backend/tests/test_analyze_endpoint.py
++++ b/backend/tests/test_analyze_endpoint.py
+@@ -57,3 +57,33 @@
+     response = client.post("/api/v1/analyze", json={})
+     assert response.status_code == 422
+     assert response.json()["error"]["code"] == "validation_error"
++
++
++def test_analyze_endpoint_uses_dependency_injected_orchestrator() -> None:
++    """
++    End-to-end proof that a real client hitting the real endpoint gets served
++    by whatever orchestrator is wired in via dependency override - this is
++    exactly the mechanism that swaps in the real ML model / VirusTotal
++    client in later sprints without touching this endpoint's code.
++    """
++
++    class StubOrchestrator:
++        async def analyze(self, request, user_id=None):
++            from app.schemas.analysis import URLAnalysisResponse
++
++            return URLAnalysisResponse(
++                url=request.url,
++                verdict="malware",
++                risk_score=100.0,
++                evidence={"stub": True},
++            )
++
++    app.dependency_overrides[get_orchestrator] = lambda: StubOrchestrator()
++    try:
++        response = client.post("/api/v1/analyze", json={"url": "https://example.com"})
++        assert response.status_code == 200
++        body = response.json()
++        assert body["verdict"] == "malware"
++        assert body["evidence"] == {"stub": True}
++    finally:
++        app.dependency_overrides.clear()

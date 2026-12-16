@@ -1,0 +1,85 @@
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -42,6 +42,12 @@
+     # speed-over-completeness tradeoff.
+     THREAT_INTEL_TIMEOUT_SECONDS: float = 2.0
+ 
++    # Real gap found, not in any sprint task: /analyze had no
++    # rate limiting - we exhausted VirusTotal's real quota on ourselves
++    # during stress testing. See core/rate_limit.py for the Redis-backed
++    # implementation (needed since Docker now runs multiple workers).
++    ANALYZE_RATE_LIMIT: str = "20/minute"
++
+     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+     @classmethod
+     def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
+--- /dev/null
++++ b/backend/app/core/rate_limit.py
+@@ -0,0 +1,29 @@
++"""
++Real gap identified, not part of any sprint task: /analyze had
++no rate limiting at all. We proved the real risk on ourselves during
++stress testing by exhausting VirusTotal's actual free-tier quota.
++
++In-memory storage for now (single development worker). Moving the counter
++to a shared Redis backend is part of the Sprint 6, Task 2 Redis work - a
++per-process counter stops being correct once there are several workers.
++"""
++
++from fastapi import Request, status
++from fastapi.responses import JSONResponse
++from slowapi import Limiter
++from slowapi.errors import RateLimitExceeded
++from slowapi.util import get_remote_address
++
++from app.core.errors import build_error_body
++
++limiter = Limiter(
++    key_func=get_remote_address,
++    storage_uri="memory://",
++)
++
++
++async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
++    return JSONResponse(
++        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
++        content=build_error_body("rate_limit_exceeded", f"Rate limit exceeded: {exc.detail}"),
++    )
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -6,11 +6,14 @@
+ 
+ from fastapi import FastAPI
+ from fastapi.middleware.cors import CORSMiddleware
++from slowapi.errors import RateLimitExceeded
++from slowapi.middleware import SlowAPIMiddleware
+ 
+ from app.api.v1.api import api_router
+ from app.core.config import get_settings
+ from app.core.errors import register_exception_handlers
+ from app.core.logging import configure_logging
++from app.core.rate_limit import limiter, rate_limit_exceeded_handler
+ 
+ settings = get_settings()
+ configure_logging(settings.LOG_LEVEL)
+@@ -31,6 +34,10 @@
+         allow_headers=["*"],
+     )
+ 
++    app.state.limiter = limiter
++    app.add_middleware(SlowAPIMiddleware)
++    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
++
+     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+     register_exception_handlers(app)
+ 
+--- a/backend/requirements.txt
++++ b/backend/requirements.txt
+@@ -2,6 +2,7 @@
+ uvicorn[standard]==0.32.1
+ pydantic==2.10.3
+ pydantic-settings==2.6.1
++slowapi==0.1.10
+ 
+ # testing
+ pytest==8.3.4

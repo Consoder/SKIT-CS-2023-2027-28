@@ -1,0 +1,17 @@
+--- /dev/null
++++ b/backend/app/services/ml_features.py
+@@ -0,0 +1,14 @@
++"""
++Sprint 4 (ML integration): lexical and
++host-based feature extraction for the real trained model. Ported from
++ml/src/features.py rather than imported - backend and ml/ are separate
++Python environments (ml/ needs pandas/sklearn/xgboost for training, the
++backend only needs enough to build one feature vector per request), and
++this keeps the backend's dependency footprint small. Logic is kept
++byte-for-byte identical to what the model was actually trained on -
++verified live against ml/'s own test suite's expected values.
++"""
++
++import re
++
++_SUSPICIOUS_CHARS_RE = re.compile(r"[<>\"'%;()&+]")

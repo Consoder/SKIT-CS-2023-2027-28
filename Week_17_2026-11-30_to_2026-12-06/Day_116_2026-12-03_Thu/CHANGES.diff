@@ -1,0 +1,25 @@
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -98,3 +98,22 @@
+     await client.check("https://google.com")
+ 
+     assert captured_params["ipAddress"] == "93.184.216.34"  # resolved IP, not "google.com"
++
++
++@pytest.mark.asyncio
++async def test_abuseipdb_skipped_when_host_cannot_be_resolved() -> None:
++    def handler(request: httpx.Request) -> httpx.Response:
++        raise AssertionError("must not call AbuseIPDB when resolution fails")
++
++    async def failing_resolver(host: str) -> None:
++        return None
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key=None,
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=failing_resolver,
++    )
++    result = await client.check("https://this-domain-does-not-resolve.invalid")
++
++    assert result["abuseipdb"]["available"] is False

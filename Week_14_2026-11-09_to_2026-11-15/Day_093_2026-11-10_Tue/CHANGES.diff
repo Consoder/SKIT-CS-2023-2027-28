@@ -1,0 +1,47 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -12,6 +12,7 @@
+ import ipaddress
+ import re
+ from collections import Counter
++from urllib.parse import urlparse
+ 
+ _SUSPICIOUS_CHARS_RE = re.compile(r"[<>\"'%;()&+]")
+ 
+@@ -47,3 +48,36 @@
+         return isinstance(ipaddress.ip_address(stripped), ipaddress.IPv6Address)
+     except ValueError:
+         return False
++
++
++def extract_ml_features(url: str) -> dict | None:
++    """
++    Returns the 23 lexical + host-based features the trained model expects,
++    plus a couple of extra derived signals (has_userinfo, is_punycode) used
++    only for verdict sub-categorization in ml_classifier.py, not fed to the
++    model itself.
++    """
++    if not url or not isinstance(url, str):
++        return None
++
++    try:
++        parsed = urlparse(url if "://" in url else f"http://{url}")
++    except Exception:
++        return None
++
++    if not parsed.netloc:
++        return None
++
++    domain = parsed.netloc.lower()
++    path = parsed.path or ""
++    query = parsed.query or ""
++    fragment = parsed.fragment or ""
++
++    return {
++        # 23 features the model was trained on:
++        "url_length": len(url),
++        "domain_length": len(domain),
++        "path_length": len(path),
++        "query_length": len(query),
++        "fragment_length": len(fragment),
++    }

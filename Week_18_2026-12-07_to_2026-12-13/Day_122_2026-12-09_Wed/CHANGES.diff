@@ -1,0 +1,58 @@
+--- a/backend/app/services/threat_intel.py
++++ b/backend/app/services/threat_intel.py
+@@ -60,6 +60,18 @@
+     for attempt in range(1, MAX_RETRIES + 1):
+         try:
+             response = await client.request(method, url, **kwargs)
++        except httpx.InvalidURL as exc:
++            # Real bug found via adversarial testing: an
++            # extremely long submitted URL, once base64-encoded into the
++            # VirusTotal request path, exceeds httpx's own URL length
++            # limit. InvalidURL is a request-construction-time failure -
++            # not a subclass of RequestError, so the handler below never
++            # caught it, and it crashed uncaught up through the whole
++            # stack. It's also not retryable: the same input fails the
++            # same way every time, so return immediately instead of
++            # burning through MAX_RETRIES for nothing.
++            logger.warning("threat-intel request URL invalid, not retrying: %s", exc)
++            return None
+         except httpx.RequestError as exc:
+             logger.warning("threat-intel request error (attempt %d/%d): %s", attempt, MAX_RETRIES, exc)
+             response = None
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -168,3 +168,34 @@
+ 
+     assert result["virustotal"]["available"] is False
+     assert result["abuseipdb"]["available"] is False
++
++
++@pytest.mark.asyncio
++async def test_extremely_long_url_degrades_gracefully_without_crashing() -> None:
++    """
++    Real bug found via adversarial testing: base64-encoding an
++    extremely long URL for the VirusTotal request path produces a URL that
++    exceeds httpx's own length limit, raising httpx.InvalidURL - which is
++    NOT a subclass of httpx.RequestError, so the old handler never caught
++    it. It crashed uncaught all the way up through the whole stack. Now
++    caught explicitly and treated as an immediate, non-retryable failure.
++    """
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if "virustotal.com" in str(request.url):
++            raise AssertionError("VT should never reach the network - fails at request construction")
++        return httpx.Response(200, json={"data": {"abuseConfidenceScore": 0}})
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=_fake_resolver,
++    )
++    huge_url = "https://example.com/" + ("a" * 100_000)
++
++    # must not raise, even though the VirusTotal request URL itself is invalid
++    result = await client.check(huge_url)
++
++    assert result["virustotal"]["available"] is False
++    assert result["abuseipdb"]["available"] is True  # unaffected by VT's failure

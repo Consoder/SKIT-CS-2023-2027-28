@@ -1,0 +1,32 @@
+--- a/backend/tests/test_threat_intel.py
++++ b/backend/tests/test_threat_intel.py
+@@ -72,3 +72,29 @@
+ 
+     assert call_count["n"] == 2  # first 429, then succeeded on retry
+     assert result["virustotal"]["available"] is True
++
++
++@pytest.mark.asyncio
++async def test_abuseipdb_receives_resolved_ip_not_raw_domain() -> None:
++    """
++    Locks in a real bug found live: AbuseIPDB's API requires an
++    IP address, but the hostname was being sent directly, which returns
++    422 Unprocessable Entity for every domain-based URL.
++    """
++    captured_params = {}
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if "abuseipdb.com" in str(request.url):
++            captured_params["ipAddress"] = request.url.params.get("ipAddress")
++            return httpx.Response(200, json={"data": {"abuseConfidenceScore": 0}})
++        return httpx.Response(200, json={"data": {"attributes": {"last_analysis_stats": {}}}})
++
++    client = VirusTotalAbuseIPDBClient(
++        virustotal_api_key="fake-vt-key",
++        abuseipdb_api_key="fake-abuse-key",
++        transport=httpx.MockTransport(handler),
++        resolver=_fake_resolver,
++    )
++    await client.check("https://google.com")
++
++    assert captured_params["ipAddress"] == "93.184.216.34"  # resolved IP, not "google.com"

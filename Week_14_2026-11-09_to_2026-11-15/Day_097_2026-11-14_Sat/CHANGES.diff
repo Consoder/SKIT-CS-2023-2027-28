@@ -1,0 +1,12 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -117,6 +117,9 @@
+         "tld": tld,
+         "second_level_domain": second_level_domain,
+         "has_ip_address": has_ip_address,
++        "has_http": parsed.scheme == "http",
++        "has_https": parsed.scheme == "https",
++        "has_suspicious_chars": bool(_SUSPICIOUS_CHARS_RE.search(url)),
+         "is_ipv4": is_ipv4,
+         "is_ipv6": is_ipv6,
+         "has_numeric_domain": has_numeric_domain,

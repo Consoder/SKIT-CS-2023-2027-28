@@ -1,0 +1,45 @@
+--- a/backend/app/services/ml_features.py
++++ b/backend/app/services/ml_features.py
+@@ -74,9 +74,30 @@
+     fragment = parsed.fragment or ""
+ 
+     is_ipv4 = _is_ipv4(domain)
++    is_ipv6 = _is_ipv6(domain)
++    has_ip_address = is_ipv4 or is_ipv6
+ 
+     num_query_params = len(query.split("&")) if query else 0
+     num_subdomains = max(0, domain.count(".") - (1 if not is_ipv4 else 0))
++
++    if has_ip_address:
++        tld = ""
++        second_level_domain = ""
++        top_level_domain = ""
++        subdomain_count = 0
++        has_numeric_domain = True
++    else:
++        parts = domain.split(".")
++        if len(parts) >= 3 and ".".join(parts[-2:]) in _COMPOUND_TLDS:
++            tld = ".".join(parts[-2:])
++            second_level_domain = parts[-3] if len(parts) >= 3 else ""
++            subdomain_count = max(0, len(parts) - 3)
++        else:
++            tld = parts[-1] if parts else ""
++            second_level_domain = parts[-2] if len(parts) >= 2 else ""
++            subdomain_count = max(0, len(parts) - 2)
++        top_level_domain = tld
++        has_numeric_domain = any(char.isdigit() for char in domain)
+ 
+     return {
+         # 23 features the model was trained on:
+@@ -93,4 +114,11 @@
+         "num_subdomains": num_subdomains,
+         "domain_entropy": _entropy(domain),
+         "url_entropy": _entropy(url),
++        "tld": tld,
++        "second_level_domain": second_level_domain,
++        "has_ip_address": has_ip_address,
++        "is_ipv4": is_ipv4,
++        "is_ipv6": is_ipv6,
++        "has_numeric_domain": has_numeric_domain,
++        "subdomain_count": subdomain_count,
+     }
