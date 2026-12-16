@@ -212,23 +212,20 @@ def extract_features(df: pd.DataFrame) -> pd.DataFrame:
     if "url" not in df.columns:
         raise ValueError("DataFrame must have a 'url' column")
 
-    df = df.copy()
-
-    url_features_list = []
+    rows = []
     for url in df["url"]:
-        features = extract_url_features(url)
-        url_features_list.append(features)
+        url_features = extract_url_features(url)
+        host_features = extract_host_features(url)
+        row = {}
+        if url_features is not None:
+            row.update(url_features._asdict())
+        if host_features is not None:
+            row.update(host_features._asdict())
+        rows.append(row)
 
-    host_features_list = []
-    for url in df["url"]:
-        features = extract_host_features(url)
-        host_features_list.append(features)
-
-    url_df = pd.DataFrame(url_features_list)
-    host_df = pd.DataFrame(host_features_list)
-
-    result = pd.concat([df, url_df, host_df], axis=1)
-    return result
+    columns = URLFeatures._fields + HostFeatures._fields
+    feature_frame = pd.DataFrame(rows, columns=columns, index=df.index)
+    return pd.concat([df, feature_frame], axis=1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,22 @@
+--- /dev/null
++++ b/backend/app/services/cache.py
+@@ -0,0 +1,19 @@
++"""
++Sprint 6, Task 2 (Redis caching layer — due 15-01-2027):
++caches analysis results per URL so repeat lookups return instantly instead
++of re-running feature extraction, classification and external threat-intel
++calls every time. Built against a small Protocol (not the concrete redis
++client) so tests never need a real Redis server. A cache backend failure -
++connection refused, corrupt payload, whatever - degrades to a plain cache
++miss; it never breaks the request, the same resilience pattern used for
++the threat-intel client in Sprint 6 Task 1.
++"""
++
++from typing import Protocol
++
++CACHE_KEY_PREFIX = "url_analysis:"
++
++
++class RedisLike(Protocol):
++    async def get(self, key: str) -> str | bytes | None: ...
++    async def set(self, key: str, value: str, ex: int | None = None) -> object: ...

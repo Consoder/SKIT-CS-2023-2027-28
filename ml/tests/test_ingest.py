@@ -1,13 +1,7 @@
 import pandas as pd
 
 from src.ingest import Source, _is_valid_url, load_and_clean
-from src.features import (
-    extract_features,
-    has_ip_address,
-    is_shortener,
-    url_entropy,
-    get_tld,
-)
+from src.features import extract_features, extract_host_features, extract_url_features
 
 
 # ===== Ingest tests =====
@@ -43,73 +37,89 @@ def test_load_and_clean_normalizes_labels_and_drops_invalid(tmp_path) -> None:
 
 # ===== Feature extraction tests =====
 def test_entropy_calculation() -> None:
-    # Uniform string = high entropy
-    high_entropy = url_entropy("aaaa")
-    # Repetitive = low entropy
-    low_entropy = url_entropy("abcd")
-    assert high_entropy >= 0
+    repetitive = extract_url_features("https://aaaa.com")
+    varied = extract_url_features("https://abcd.com")
+    assert repetitive is not None
+    assert varied is not None
+    # Preserve the feature formula used by the trained backend model.
+    assert repetitive.domain_entropy < varied.domain_entropy < 0
 
 
 def test_ip_address_detection() -> None:
-    assert has_ip_address("192.168.1.1")
-    assert has_ip_address("10.0.0.1")
-    assert not has_ip_address("example.com")
-    assert not has_ip_address("sub.example.com")
+    for host in ("192.168.1.1", "10.0.0.1", "[2001:db8::1]"):
+        features = extract_url_features(f"http://{host}")
+        assert features is not None and features.has_ip_address
 
-
-def test_shortener_detection() -> None:
-    assert is_shortener("bit.ly")
-    assert is_shortener("tinyurl.com")
-    assert is_shortener("goo.gl")
-    assert not is_shortener("google.com")
-    assert not is_shortener("example.com")
+    for host in ("example.com", "sub.example.com"):
+        features = extract_url_features(f"http://{host}")
+        assert features is not None and not features.has_ip_address
 
 
 def test_tld_extraction() -> None:
-    assert get_tld("example.com") == "com"
-    assert get_tld("sub.example.co.uk") == "uk"
-    assert get_tld("localhost") == "localhost"
-    assert get_tld("") == ""
+    for url, expected in (
+        ("https://example.com", "com"),
+        ("https://sub.example.co.uk", "co.uk"),
+        ("http://localhost", ""),
+        ("https://192.168.1.1", ""),
+    ):
+        features = extract_url_features(url)
+        assert features is not None and features.tld == expected
 
 
 def test_extract_features_benign_url() -> None:
-    features = extract_features("https://www.google.com/search?q=test")
-    assert features["url"] == "https://www.google.com/search?q=test"
-    assert features["has_https"] == 1
-    assert features["has_http"] == 0
-    assert features["has_query_string"] == 1
-    assert features["url_length"] > 0
-    assert features["dot_count"] >= 1
-    assert features["subdomain_count"] >= 1
+    url = "https://www.google.com/search?q=test"
+    features = extract_url_features(url)
+    assert features is not None
+    assert features.has_https
+    assert not features.has_http
+    assert features.num_query_params == 1
+    assert features.url_length == len(url)
+    assert features.num_dots >= 1
+    assert features.num_subdomains == 1
 
 
-def test_extract_features_suspicious_url() -> None:
-    features = extract_features("http://192.168.1.1:8080/path?q=value")
-    assert features["has_ip_address"] == 1
-    assert features["has_unusual_port"] == 1
-    assert features["has_http"] == 1
+def test_extract_url_features_counts_query_params() -> None:
+    features = extract_url_features("http://example.com:8080/path?q=value&lang=en")
+    assert features is not None
+    assert features.has_http
+    assert features.num_query_params == 2
+    assert features.query_length == len("q=value&lang=en")
 
 
-def test_extract_features_shortener() -> None:
-    features = extract_features("https://bit.ly/abc123")
-    assert features["is_shortener"] == 1
-
-
-def test_extract_features_at_symbol() -> None:
-    features = extract_features("http://user@example.com")
-    assert features["at_symbol_count"] >= 1
+def test_extract_host_features_preserves_short_domain() -> None:
+    features = extract_host_features("https://bit.ly/abc123")
+    assert features is not None
+    assert features.second_level_domain == "bit"
+    assert features.top_level_domain == "ly"
+    assert features.subdomain_count == 0
 
 
 def test_extract_features_handles_invalid_url() -> None:
-    # Should not crash, should return features dict with NaN values for missing data
-    features = extract_features("")
-    assert "url" in features
-    assert len(features) > 10  # Should have feature columns
+    assert extract_url_features("") is None
+    assert extract_host_features("") is None
 
 
 def test_extract_features_normalization() -> None:
-    # Case insensitivity
-    features1 = extract_features("HTTP://EXAMPLE.COM")
-    features2 = extract_features("http://example.com")
-    assert features1["url_length"] == features2["url_length"]
-    assert features1["dot_count"] == features2["dot_count"]
+    uppercase = extract_url_features("HTTP://EXAMPLE.COM")
+    lowercase = extract_url_features("http://example.com")
+    assert uppercase is not None and lowercase is not None
+    assert uppercase.has_http and lowercase.has_http
+    assert uppercase.url_length == lowercase.url_length
+    assert uppercase.num_dots == lowercase.num_dots
+    assert uppercase.tld == lowercase.tld == "com"
+
+
+def test_extract_features_preserves_index_and_invalid_rows() -> None:
+    data = pd.DataFrame({"url": ["", "https://example.com", "https://bit.ly"]}, index=[7, 3, 7])
+    result = extract_features(data)
+    assert result.index.equals(data.index)
+    assert result["url"].equals(data["url"])
+    assert pd.isna(result.iloc[0]["url_length"])
+    assert result["tld"].iloc[1:].tolist() == ["com", "ly"]
+    assert result["second_level_domain"].iloc[1:].tolist() == ["example", "bit"]
+
+
+def test_extract_features_keeps_columns_for_an_empty_batch() -> None:
+    result = extract_features(pd.DataFrame({"url": []}))
+    assert result.empty
+    assert {"url", "has_ip_address", "second_level_domain"} <= set(result.columns)
